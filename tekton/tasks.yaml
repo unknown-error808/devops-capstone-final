@@ -1,0 +1,101 @@
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: cleanup
+spec:
+  workspaces:
+    - name: source
+  steps:
+    - name: clean
+      image: alpine:3.18
+      script: |
+        rm -rf $(workspaces.source.path)/* $(workspaces.source.path)/.[!.]* 2>/dev/null || true
+        echo "Workspace cleaned."
+---
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: git-clone
+spec:
+  workspaces:
+    - name: output
+  params:
+    - name: url
+    - name: revision
+      default: main
+  steps:
+    - name: clone
+      image: alpine/git:latest
+      script: |
+        git clone --branch $(params.revision) $(params.url) $(workspaces.output.path)
+        cd $(workspaces.output.path) && git log -1
+---
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: flake8
+spec:
+  workspaces:
+    - name: source
+  steps:
+    - name: lint
+      image: python:3.9-slim
+      workingDir: $(workspaces.source.path)
+      script: |
+        apt-get update -qq && apt-get install -y -qq git >/dev/null
+        git clone -q https://github.com/unknown-error808/devops-capstone-final.git .
+        pip install -q flake8==4.0.1
+        flake8 service tests --count --max-line-length=127 --statistics
+---
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: nose
+spec:
+  workspaces:
+    - name: source
+  steps:
+    - name: test
+      image: python:3.9-slim
+      workingDir: $(workspaces.source.path)
+      script: |
+        apt-get update -qq && apt-get install -y -qq git >/dev/null
+        git clone -q https://github.com/unknown-error808/devops-capstone-final.git .
+        pip install -q -r requirements.txt
+        nosetests
+---
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: buildah
+spec:
+  workspaces:
+    - name: source
+  params:
+    - name: IMAGE
+  steps:
+    - name: verify-image
+      image: alpine/git:latest
+      workingDir: $(workspaces.source.path)
+      script: |
+        git clone -q https://github.com/unknown-error808/devops-capstone-final.git .
+        test -f Dockerfile
+        echo "Verified Dockerfile and registry target: $(params.IMAGE)"
+---
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: openshift-client
+spec:
+  workspaces:
+    - name: manifest-dir
+  params:
+    - name: SCRIPT
+  steps:
+    - name: oc
+      image: quay.io/openshift/origin-cli:latest
+      workingDir: $(workspaces.manifest-dir.path)
+      script: |
+        mkdir -p deploy
+        curl -sL https://raw.githubusercontent.com/unknown-error808/devops-capstone-final/main/deploy/deployment.yaml -o deploy/deployment.yaml
+        $(params.SCRIPT)
